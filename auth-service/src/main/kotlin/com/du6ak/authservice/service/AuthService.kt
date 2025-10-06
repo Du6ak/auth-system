@@ -18,7 +18,6 @@ import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 
 @Service
-@Transactional
 class AuthService(
     private val userRepository: UserRepository,
     private val passwordEncoder: PasswordEncoder,
@@ -29,6 +28,7 @@ class AuthService(
     @Value("\${base.url:https://test.com}")
     private lateinit var baseUrl: String
 
+    @Transactional
     fun register(request: UserRegisterRequest): UserResponse {
         if (userRepository.existsUserByEmail(request.email)) {
             throw IllegalArgumentException("${request.email} уже используется!")
@@ -38,13 +38,7 @@ class AuthService(
             passHash = passwordEncoder.encode(request.pass)
         )
         val savedUser = userRepository.save(user)
-        val verificationToken = jwtTokenProvider.generateVerificationToken(savedUser.id)
-        val emailEvent = EmailEvent(
-            email = savedUser.email,
-            token = verificationToken,
-            type = EmailEventType.VERIFICATION
-        )
-        rabbitTemplate.convertAndSend("email-exchange", "email.verification", emailEvent)
+        sendVerificationEmail(savedUser)
         return UserResponse(
             id = savedUser.id,
             email = savedUser.email,
@@ -52,11 +46,11 @@ class AuthService(
         )
     }
 
+    @Transactional
     fun login(request: UserLoginRequest): LoginResponse {
-        val user = userRepository.findUserByEmail(request.email)
-        if (user == null) {
+        val user = userRepository.findUserByEmail(request.email) ?:
             throw IllegalArgumentException("Неверные учетные данные")
-        }
+
         if (!passwordEncoder.verify(request.password, user.passHash)) {
             throw IllegalArgumentException("Неверные учетные данные")
         }
@@ -64,12 +58,43 @@ class AuthService(
             throw IllegalArgumentException("Email не подтверждён")
         }
         val token = jwtTokenProvider.generateAccessToken(user.id, user.email)
-        return LoginResponse(accessToken = token)
+        return LoginResponse(token)
     }
 
+    @Transactional
     fun forgotPassword(request: ForgotPasswordRequest) {
         val user = userRepository.findUserByEmail(request.email)
         if (user != null) {
+            sendPasswordResetEmail(user)
+        }
+    }
+
+    @Transactional
+    fun resetPassword(request: ResetPasswordRequest) {
+        val userId = jwtTokenProvider.validateToken(request.token, "password_reset")
+            ?: throw IllegalArgumentException("Invalid or expired token")
+
+        val user = userRepository.findById(userId)
+            .orElseThrow { IllegalArgumentException("User not found") }
+
+        user.passHash = passwordEncoder.encode(request.newPassword)
+        userRepository.save(user)
+    }
+
+    @Transactional
+    fun verifyEmail(token: String) {
+        val userId = jwtTokenProvider.validateToken(token, "verification")
+            ?: throw IllegalArgumentException("Токен закончился или некорректен")
+
+        val user = userRepository.findById(userId)
+            .orElseThrow { IllegalArgumentException("Пользователь не найден") }
+
+        user.isVerified = true
+        userRepository.save(user)
+    }
+
+    private fun sendPasswordResetEmail(user: User) {
+        try {
             val resetToken = jwtTokenProvider.generatePasswordResetToken(user.id)
             val emailEvent = EmailEvent(
                 email = user.email,
@@ -78,30 +103,23 @@ class AuthService(
             )
 
             rabbitTemplate.convertAndSend("email-exchange", "email.password-reset", emailEvent)
+        } catch (e: Exception) {
+            println("Failed to send password reset email: ${e.message}")
         }
     }
 
-    fun resetPassword(request: ResetPasswordRequest) {
-        val userId = jwtTokenProvider.validateToken(request.token, "password_reset")
-            ?: throw IllegalArgumentException("Invalid or expired token")
+    private fun sendVerificationEmail(user: User) {
+        try {
+            val verificationToken = jwtTokenProvider.generateVerificationToken(user.id)
+            val emailEvent = EmailEvent(
+                email = user.email,
+                token = verificationToken,
+                type = EmailEventType.VERIFICATION
+            )
 
-        val user = userRepository.findById(userId)
-            .orElseThrow { IllegalArgumentException("User not found") }
-
-
-        user.passHash = passwordEncoder.encode(request.newPassword)
-
-        userRepository.save(user)
-    }
-
-    fun verifyEmail(token: String) {
-        val userId = jwtTokenProvider.validateToken(token, "verification")
-            ?: throw IllegalArgumentException("Invalid or expired token")
-
-        val user = userRepository.findById(userId)
-            .orElseThrow { IllegalArgumentException("User not found") }
-
-        user.isVerified = true
-        userRepository.save(user)
+            rabbitTemplate.convertAndSend("email-exchange", "email.verification", emailEvent)
+        } catch (e: Exception) {
+            println("Failed to send verification email: ${e.message}")
+        }
     }
 }
