@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: auth-service
+  datasource:
+    url: ${DATASOURCE_URL:jdbc:postgresql://localhost:5432/auth_db}
+    username: ${DATASOURCE_USERNAME:auth_user}
+    password: ${DATASOURCE_PASSWORD:auth_password}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        format_sql: true
+    show-sql: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:guest}
+    password: ${RABBITMQ_PASSWORD:guest}
+
+server:
+  port: 8080
+
+jwt:
+  secret: ${JWT_SECRET:djhfryuefwhfdnqewiffwfdfserfqdqd}
+  expiration: 86400
+
+base:
+  url: ${BASE_URL:https://test.com}
+
+logging:
+  level:
+    com.authservice: DEBUG
